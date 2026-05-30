@@ -81,7 +81,7 @@ mkdir user-service astrology-service frontend k8s
 # Place docker-compose.yml in root
 ```
 
-## STEP 3: BUILD DOCKER IMAGES
+## STEP 3: BUILD DOCKER IMAGES .
 
 ### Option A: Individual Builds
 
