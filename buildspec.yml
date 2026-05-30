@@ -1,0 +1,85 @@
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      python: 3.9
+      nodejs: 16
+    commands:
+      # Install testing and application dependencies for python microservices
+      - echo Installing backend dependencies...
+      - pip install pytest pytest-cov mock SQLAlchemy Flask Flask-CORS Flask-SQLAlchemy psycopg2-binary python-dotenv Werkzeug
+      # Install playwright for UI testing (will run mocked flow if browser binary missing)
+      - pip install playwright
+      
+      # Install frontend dependencies
+      - echo Installing frontend dependencies...
+      - cd frontend && npm install && cd ..
+
+  pre_build:
+    commands:
+      - echo Running unit and service tests...
+      
+      # Run user-service tests and measure coverage
+      - echo Running User Service Tests...
+      - PYTHONPATH=user-service pytest --cov=user-service user-service/tests/ --cov-fail-under=70
+      
+      # Run astrology-service tests and measure coverage
+      - echo Running Astrology Service Tests...
+      - PYTHONPATH=astrology-service pytest --cov=astrology-service astrology-service/tests/ --cov-fail-under=70
+      
+      # Run frontend component tests
+      - echo Running Frontend Component Tests...
+      - cd frontend && npm run test -- --watchAll=false --passWithNoTests && cd ..
+      
+      # Run cross-cutting integration, compliance, and UI mock tests
+      - echo Running Integration Tests...
+      - python tests/integration_test.py
+      
+      - echo Running Security and Compliance Tests...
+      - python tests/compliance_test.py
+      
+      - echo Running E2E UI Flow Simulation Tests...
+      - python tests/ui_test.py
+
+  build:
+    commands:
+      - echo Build started on `date`
+      - echo Logging in to Amazon ECR...
+      # ECR login command (standard for AWS environment)
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      
+      # Variables for tags
+      - COMMIT_HASH=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)
+      - IMAGE_TAG=${COMMIT_HASH:-latest}
+      
+      # Define ECR repository URLs
+      - USER_REPO=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/astrology-user-service
+      - ASTRO_REPO=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/astrology-astrology-service
+      - FRONT_REPO=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/astrology-frontend
+      
+      # Build microservice images
+      - echo Building Docker images...
+      - docker build -t $USER_REPO:latest -t $USER_REPO:$IMAGE_TAG ./user-service
+      - docker build -t $ASTRO_REPO:latest -t $ASTRO_REPO:$IMAGE_TAG ./astrology-service
+      - docker build -t $FRONT_REPO:latest -t $FRONT_REPO:$IMAGE_TAG ./frontend
+
+  post_build:
+    commands:
+      - echo Build completed on `date`
+      - echo Pushing the Docker images to ECR...
+      - docker push $USER_REPO:latest
+      - docker push $USER_REPO:$IMAGE_TAG
+      - docker push $ASTRO_REPO:latest
+      - docker push $ASTRO_REPO:$IMAGE_TAG
+      - docker push $FRONT_REPO:latest
+      - docker push $FRONT_REPO:$IMAGE_TAG
+      
+      # Generate image definitions file for deployment stage
+      - echo Writing image definitions file...
+      - printf '[{"name":"user-service","imageUri":"%s"},{"name":"astrology-service","imageUri":"%s"},{"name":"frontend","imageUri":"%s"}]' $USER_REPO:$IMAGE_TAG $ASTRO_REPO:$IMAGE_TAG $FRONT_REPO:$IMAGE_TAG > imagedefinitions.json
+
+artifacts:
+  files:
+    - imagedefinitions.json
+    - k8s/**/*
